@@ -127,7 +127,7 @@ report_summaries <- function (input = '.', warmup = 5*60) {
 # ----------------------------------------------------------------
 # Plotting summaries
 
-plot_website_stripes_group_helper <- function (group, key) {
+plot_website_stripes_group_helper <- function (group, key, palette = 'Accent') {
 
     STRIPE_ROWS <- 2
     STRIPE_WIDTH <- 400
@@ -140,6 +140,7 @@ plot_website_stripes_group_helper <- function (group, key) {
     baseline <- group |> distinct (.data $ vm, .data $ vm_order) |> filter (.data $ vm_order == min (.data $ vm_order)) |> pull (.data $ vm)
     relative <- compute_hierarchical_relative_percentile_ci (group, baseline, .data $ time, .combination = .Primitive ('/'))
 
+
     nice <- ggplot (relative,
         aes (
             x = fct_reorder (.data $ vm_label, .data $ vm_order),
@@ -148,8 +149,24 @@ plot_website_stripes_group_helper <- function (group, key) {
             ymax = 100 / .data $ lo,
             fill = fct_reorder (.data $ vm_label, .data $ vm_order))) +
         geom_col () +
+        geom_text (
+            aes (
+                label = round(100 / .data $ mid, 1),
+                # By default, the label is placed on top of the bar (i.e. 'y = 100 / .data $ mid' as computed above).
+                # In order to place the the label on the bottom of the bar, reset 'y' to '0'.
+                y = 3
+            ),
+            # Render the label vertically for the case the bars get too narrow.
+            angle = 90,
+            # 'hjust'/'vjust' are a proportinal length based on the lebel bounds, so better use a fixed baseline (i.e.
+            # 'y = 3') because otherwise, labels of different length will have a different offset.
+            # Also note that 'hjust'/'vjust' are inverted for text whichc is rotated by 90 degrees.
+            hjust = 0,
+            # For labels rotated by 90 degrees, 'vjust = 0.5' will center the label inside the bar.
+            vjust = 0.5,
+            size = 3) +
         geom_errorbar (width = 0.5, color = '#555555') +
-        scale_fill_brewer (palette = 'Accent', type = 'qual') +
+        scale_fill_brewer (palette = palette, type = 'qual') +
         facet_wrap (vars (.data $ benchmark), nrow = STRIPE_ROWS, scales = 'free_y', strip.position = 'bottom') +
         labs (x = NULL, y = 'Average throughput relative to baseline [%]', fill = 'JVM implementation') +
         theme (
@@ -158,7 +175,9 @@ plot_website_stripes_group_helper <- function (group, key) {
             axis.text.x = element_blank (),
             axis.ticks.x = element_blank (),
             axis.title.y = element_text (size = 14, margin = margin (r = 10)),
-            strip.text.x = element_text (angle = 90, vjust = 0.5, hjust = 1, size = 14, color = '#555555'),
+            # For vertical labels use:
+            # strip.text.x = element_text (angle = 90, vjust = 0.5, hjust = 1, size = 14, color = '#555555'),
+            strip.text.x = element_text (angle = 0, vjust = 1, hjust = 0.5, size = 12, color = '#555555'),
             strip.background = element_blank (),
             legend.text = element_text (size = 14),
             legend.title = element_text (size = 14),
@@ -166,7 +185,7 @@ plot_website_stripes_group_helper <- function (group, key) {
             legend.box.background = element_rect (fill = 'transparent', color = NA),
             plot.background = element_rect (fill = 'transparent', color = NA))
 
-    ggsave (glue ('stripe-jdk-{key $ vm_jdk}.png'), nice, width = STRIPE_WIDTH, height = STRIPE_HEIGHT, units = 'mm', bg = 'transparent')
+    ggsave (glue ('stripe-jdk-{key $ vm_jdk}.svg'), nice, width = STRIPE_WIDTH, height = STRIPE_HEIGHT, units = 'mm', bg = 'transparent')
 }
 
 
@@ -175,6 +194,7 @@ plot_website_stripes_group_helper <- function (group, key) {
 #' @param input Data path or data tibble to summarize.
 #' @param warmup Duration to discard as warm up time.
 #' @param labels Labels file or labels tibble.
+#' @param palette The 'qual' palette to use (see RColorBrewer::brewer.pal.info)
 #'
 #' @examples
 #' data <- load_path_json (rren_example ())
@@ -183,11 +203,16 @@ plot_website_stripes_group_helper <- function (group, key) {
 #' plot_website_stripes (data, labels = labels)
 #'
 #' @export
-plot_website_stripes <- function (input = '.', warmup = 5*60, labels = 'labels.csv') {
+plot_website_stripes <- function (input = '.', warmup = 5*60, labels = 'labels.csv', palette = 'Accent') {
 
     # To offer maximum simplicity in use, load data if input is data path.
     if (is.character (input)) input <- load_path_json (input)
-    if (is.character (labels)) labels <- readr::read_csv (labels, col_types = readr::cols (vm_jdk = 'i', vm_order = 'i', .default = 'f'))
+    # 'na = character()' is required in order to read empty columns as the empty string instead of 'NA'.
+    # 'plot_default_labels()' can produce empty columns for the 'vm_configuration' column, if the 'args' field in the .json result file is empty.
+    # If 'vm_configuration' in 'labels' is 'NA' instead of an empty string, the 'left_join' below will fail.
+    if (is.character (labels)) labels <- readr::read_csv (labels, col_types = readr::cols (vm_jdk = 'i', vm_order = 'i', .default = 'f'), na = character())
+
+    plot_helper <- function(group, key) plot_website_stripes_group_helper(group, key, palette)
 
     input |>
         # Drop warm up data.
@@ -198,7 +223,7 @@ plot_website_stripes <- function (input = '.', warmup = 5*60, labels = 'labels.c
         left_join (labels, by = c ('vm', 'vm_name', 'vm_version', 'vm_configuration')) |>
         # Plot.
         group_by (.data $ vm_jdk) |>
-        group_walk (plot_website_stripes_group_helper)
+        group_walk (plot_helper)
 }
 
 
