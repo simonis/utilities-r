@@ -127,7 +127,7 @@ report_summaries <- function (input = '.', warmup = 5*60) {
 # ----------------------------------------------------------------
 # Plotting summaries
 
-plot_website_stripes_group_helper <- function (group, key, palette = 'Accent') {
+plot_website_stripes_group_helper <- function (group, key, palette, name, label_prefix) {
 
     STRIPE_ROWS <- 2
     STRIPE_WIDTH <- 400
@@ -135,6 +135,17 @@ plot_website_stripes_group_helper <- function (group, key, palette = 'Accent') {
 
     # Group walk calls us once even with empty tibble.
     if (nrow (group) == 0) return ()
+
+    # Make sure palette has enough colors
+    nr_of_bars <- length(unique(group $ vm))
+    nr_of_pal_colors <- RColorBrewer::brewer.pal.info[palette, "maxcolors"]
+    if (nr_of_bars <= nr_of_pal_colors) {
+        colors <- RColorBrewer::brewer.pal(nr_of_bars, palette)
+    } else {
+        base_colors  <- RColorBrewer::brewer.pal(nr_of_pal_colors, palette)
+        stretch_colors <- colorRampPalette(base_colors)
+        colors  <- stretch_colors(nr_of_bars)
+    }
 
     # Compute confidence intervals relative to baseline.
     baseline <- group |> distinct (.data $ vm, .data $ vm_order) |> filter (.data $ vm_order == min (.data $ vm_order)) |> pull (.data $ vm)
@@ -166,9 +177,9 @@ plot_website_stripes_group_helper <- function (group, key, palette = 'Accent') {
             vjust = 0.5,
             size = 3) +
         geom_errorbar (width = 0.5, color = '#555555') +
-        scale_fill_brewer (palette = palette, type = 'qual') +
+        scale_fill_manual (values = colors) +
         facet_wrap (vars (.data $ benchmark), nrow = STRIPE_ROWS, scales = 'free_y', strip.position = 'bottom') +
-        labs (x = NULL, y = 'Average throughput relative to baseline [%]', fill = 'JVM implementation') +
+        labs (x = NULL, y = 'Average throughput relative to baseline [%]', fill = label_prefix) +
         theme (
             text = element_text (family = 'Serif', color = '#555555'),
             legend.position = 'bottom',
@@ -180,12 +191,15 @@ plot_website_stripes_group_helper <- function (group, key, palette = 'Accent') {
             strip.text.x = element_text (angle = 0, vjust = 1, hjust = 0.5, size = 12, color = '#555555'),
             strip.background = element_blank (),
             legend.text = element_text (size = 14),
-            legend.title = element_text (size = 14),
+            legend.title = element_text (size = 12, hjust = 0.5, face = 'bold'),
             legend.background = element_rect (fill = 'transparent', color = NA),
             legend.box.background = element_rect (fill = 'transparent', color = NA),
             plot.background = element_rect (fill = 'transparent', color = NA))
 
-    ggsave (glue ('stripe-jdk-{key $ vm_jdk}.svg'), nice, width = STRIPE_WIDTH, height = STRIPE_HEIGHT, units = 'mm', bg = 'transparent')
+    if (is.null(name)) {
+        name <- glue ('stripe-jdk-{key $ vm_jdk}.svg')
+    }
+    ggsave (name, nice, width = STRIPE_WIDTH, height = STRIPE_HEIGHT, units = 'mm', bg = 'transparent')
 }
 
 
@@ -195,6 +209,7 @@ plot_website_stripes_group_helper <- function (group, key, palette = 'Accent') {
 #' @param warmup Duration to discard as warm up time.
 #' @param labels Labels file or labels tibble.
 #' @param palette The 'qual' palette to use (see RColorBrewer::brewer.pal.info)
+#' @param name File name of the resulting .svg file
 #'
 #' @examples
 #' data <- load_path_json (rren_example ())
@@ -203,7 +218,7 @@ plot_website_stripes_group_helper <- function (group, key, palette = 'Accent') {
 #' plot_website_stripes (data, labels = labels)
 #'
 #' @export
-plot_website_stripes <- function (input = '.', warmup = 5*60, labels = 'labels.csv', palette = 'Accent') {
+plot_website_stripes <- function (input = '.', warmup = 5*60, labels = 'labels.csv', palette = 'Accent', name = NULL, label_prefix='JVM') {
 
     # To offer maximum simplicity in use, load data if input is data path.
     if (is.character (input)) input <- load_path_json (input)
@@ -212,7 +227,7 @@ plot_website_stripes <- function (input = '.', warmup = 5*60, labels = 'labels.c
     # If 'vm_configuration' in 'labels' is 'NA' instead of an empty string, the 'left_join' below will fail.
     if (is.character (labels)) labels <- readr::read_csv (labels, col_types = readr::cols (vm_jdk = 'i', vm_order = 'i', .default = 'f'), na = character())
 
-    plot_helper <- function(group, key) plot_website_stripes_group_helper(group, key, palette)
+    plot_helper <- function(group, key) plot_website_stripes_group_helper(group, key, palette, name=name, label_prefix=label_prefix)
 
     input |>
         # Drop warm up data.
